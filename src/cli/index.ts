@@ -3976,13 +3976,21 @@ function hasExplicitOmxRootEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   );
 }
 
+/**
+ * A launch worktree is an isolated checkout, so it also gets an isolated OMX
+ * state root: the worktree path itself. Sharing the source repo root made two
+ * concurrent worktree lanes from one checkout fight over a single session
+ * pointer (`session_pointer_owner_conflict`), which forced every caller to
+ * invent its own per-lane OMX_ROOT. An explicit OMX_ROOT / OMX_STATE_ROOT still
+ * wins and is never overridden here.
+ */
 export function resolveDisposableWorktreeOmxRootForLaunch(
-  ensuredWorktree: { enabled: true; repoRoot: string } | { enabled: false } | undefined,
+  ensuredWorktree: { enabled: true; worktreePath: string } | { enabled: false } | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (!ensuredWorktree?.enabled) return undefined;
   if (hasExplicitOmxRootEnv(env)) return undefined;
-  return ensuredWorktree.repoRoot;
+  return ensuredWorktree.worktreePath;
 }
 
 interface MadmaxWorktreeRuntimeContext {
@@ -4041,7 +4049,7 @@ export function captureMadmaxWorktreeRuntimeContext(options: {
 }
 
 function applyDisposableWorktreeOmxRootForLaunch(
-  ensuredWorktree: { enabled: true; repoRoot: string } | { enabled: false } | undefined,
+  ensuredWorktree: { enabled: true; worktreePath: string } | { enabled: false } | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   const omxRootOverride = resolveDisposableWorktreeOmxRootForLaunch(

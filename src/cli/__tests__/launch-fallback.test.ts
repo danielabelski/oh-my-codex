@@ -917,7 +917,7 @@ describe('ordinary launch root collision guidance', () => {
 });
 
 describe('omx --worktree disposable state root', () => {
-  it('keeps launch worktree state under the source repo root by default', async () => {
+  it('keeps launch worktree state under the worktree root by default', async () => {
     const wd = await mkdtemp(join(tmpdir(), 'omx-launch-worktree-state-'));
     try {
       const repo = await createGitRepo(wd);
@@ -952,10 +952,10 @@ printf 'fake-codex:%s\n' "$*"
       assert.equal(result.status, 0, result.error || result.stderr || result.stdout);
       assert.match(
         normalizeDarwinTmpPath(result.stdout),
-        new RegExp(`fake-codex-omx-root:${escapeRegExp(normalizeDarwinTmpPath(repo))}`),
+        new RegExp(`fake-codex-omx-root:${escapeRegExp(normalizeDarwinTmpPath(worktreePath))}`),
       );
-      assert.equal(existsSync(join(repo, '.omx', 'state')), true);
-      assert.equal(existsSync(join(worktreePath, '.omx')), false);
+      assert.equal(existsSync(join(worktreePath, '.omx', 'state')), true);
+      assert.equal(existsSync(join(repo, '.omx')), false);
     } finally {
       await rm(wd, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     }

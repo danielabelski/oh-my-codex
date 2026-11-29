@@ -7,6 +7,7 @@ import { generateOverlay } from '../../hooks/agents-overlay.js';
 import { dispatchCodexNativeHook } from '../../scripts/codex-native-hook.js';
 import { createTask, initTeamState, listDispatchRequests, readTeamConfig, transitionDispatchRequest, saveTeamConfig } from '../../team/state.js';
 import { assignTask } from '../../team/runtime.js';
+import { activeDirectives } from '../../utils/directives.js';
 
 process.env.OMX_MEMORY_SERVER_DISABLE_AUTO_START = '1'; // keep the stdio server from holding the process open
 const { handleMemoryToolCall } = await import('../memory-server.js');
@@ -71,7 +72,23 @@ describe('project-memory directives (#4231)', () => {
     assert.match(full.body.error, /remove one first/);
   }));
 
-  it('a directive added mid-run appears in the active worker\'s next assignment', async () => withTmp(async (cwd) => {
+  it('orders by timestamp, not array order, and counts the line prefix in the char budget', () => {
+    const at = (iso: string, directive: string) => ({ directive, priority: 'high', timestamp: iso });
+    const ordered = activeDirectives({ directives: [at('2026-02-01T00:00:00Z', 'NEWER'), at('2026-01-01T00:00:00Z', 'OLDER')] });
+    assert.deepEqual(ordered.map((d) => d.directive), ['NEWER', 'OLDER']);
+    const tied = activeDirectives({ directives: [at('2026-01-01T00:00:00Z', 'FIRST'), at('2026-01-01T00:00:00Z', 'SECOND')] });
+    assert.deepEqual(tied.map((d) => d.directive), ['SECOND', 'FIRST']);
+    // 2 x 745 chars fit 1500 by text alone, but not once each "- Directive [dir-xxxxxxxx]: " prefix is counted.
+    const capped = activeDirectives({ directives: [at('2026-01-01T00:00:00Z', 'a'.repeat(745)), at('2026-02-01T00:00:00Z', 'b'.repeat(745))] });
+    assert.deepEqual(capped.map((d) => d.directive[0]), ['b']);
+  });
+
+  it('overlay reads directives from the repository-root project-memory.json', async () => withTmp(async (cwd) => {
+    await writeFile(join(cwd, 'project-memory.json'), JSON.stringify({ directives: [{ directive: 'ROOT_FILE_DIRECTIVE', priority: 'high' }] }));
+    assert.match(await generateOverlay(cwd, 'sess-root-file'), /ROOT_FILE_DIRECTIVE/);
+  }));
+
+  for (const source of ['mcp', 'root-file'] as const) it(`a directive added mid-run appears in the active worker's next assignment (${source})`, async () => withTmp(async (cwd) => {
     const team = 'team-directive';
     await initTeamState(team, 'directive delivery', 'executor', 1, cwd);
     const config = await readTeamConfig(team, cwd);
@@ -79,7 +96,8 @@ describe('project-memory directives (#4231)', () => {
     config.worker_launch_mode = 'prompt';
     await saveTeamConfig(config, cwd);
     const task = await createTask(team, { subject: 'work', description: 'do work', status: 'pending' }, cwd);
-    await call(cwd, 'add_directive', { directive: 'MIDRUN_DIRECTIVE', priority: 'high' });
+    if (source === 'mcp') await call(cwd, 'add_directive', { directive: 'MIDRUN_DIRECTIVE', priority: 'high' });
+    else await writeFile(join(cwd, 'project-memory.json'), JSON.stringify({ directives: [{ directive: 'MIDRUN_DIRECTIVE', priority: 'high' }] }));
     const assignment = assignTask(team, 'worker-1', task.id, cwd);
     const deadline = Date.now() + 2_000;
     let delivered = false;

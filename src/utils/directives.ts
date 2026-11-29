@@ -46,13 +46,13 @@ export function activeDirectives(memory: { directives?: unknown }, now = Date.no
   const active = all
     .filter((x) => x?.priority === 'high' && isDirectiveActive(x, now))
     .sort((a, b) => {
-      const aTime = a.timestamp ? Date.parse(a.timestamp) : 0;
-      const bTime = b.timestamp ? Date.parse(b.timestamp) : 0;
+      const aTime = Date.parse(a.timestamp ?? '') || 0;
+      const bTime = Date.parse(b.timestamp ?? '') || 0;
       if (aTime !== bTime) return bTime - aTime; // descending
-      // Stable fallback: preserve original order for entries with same/missing timestamps
-      return all.indexOf(a) - all.indexOf(b);
+      // Same/missing timestamps: later entries were appended later, so they come first
+      return all.indexOf(b) - all.indexOf(a);
     });
-  
+
   const out: Array<Directive & { id: string }> = [];
   let chars = 0;
   for (const d of active) {

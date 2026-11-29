@@ -17,7 +17,10 @@ const UNITS: Record<string, number> = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 };
 
 /** Stable id; entries written before ids existed derive one from their content. */
 export function directiveId(d: Directive): string {
-  return d.id ?? `dir-${createHash('sha1').update(`${d.timestamp}${d.directive}`).digest('hex').slice(0, 8)}`;
+  if (d.id) return d.id;
+  // Legacy entries without id: hash text alone (no timestamp)
+  const hashInput = d.timestamp ? `${d.timestamp}${d.directive}` : d.directive;
+  return `dir-${createHash('sha1').update(hashInput).digest('hex').slice(0, 8)}`;
 }
 
 export function isDirectiveActive(d: Directive, now = Date.now()): boolean {
@@ -39,11 +42,27 @@ export function resolveExpiry(expiresAt: unknown, ttl: unknown, now = Date.now()
 /** The single injection rule: active high-priority directives, newest first, capped by count and characters. */
 export function activeDirectives(memory: { directives?: unknown }, now = Date.now()): Array<Directive & { id: string }> {
   const all = Array.isArray(memory.directives) ? (memory.directives as Directive[]) : [];
+  // Sort by timestamp descending (newest first) with stable fallback for missing timestamps
+  const active = all
+    .filter((x) => x?.priority === 'high' && isDirectiveActive(x, now))
+    .sort((a, b) => {
+      const aTime = a.timestamp ? Date.parse(a.timestamp) : 0;
+      const bTime = b.timestamp ? Date.parse(b.timestamp) : 0;
+      if (aTime !== bTime) return bTime - aTime; // descending
+      // Stable fallback: preserve original order for entries with same/missing timestamps
+      return all.indexOf(a) - all.indexOf(b);
+    });
+  
   const out: Array<Directive & { id: string }> = [];
   let chars = 0;
-  for (const d of all.filter((x) => x?.priority === 'high' && isDirectiveActive(x, now)).reverse()) {
-    chars += d.directive.length;
-    if (out.length >= MAX_INJECTED || (out.length > 0 && chars > MAX_INJECTED_CHARS)) break;
+  for (const d of active) {
+    // Include prefix in char count: "- Directive [${id}]: " is roughly 20+ chars per directive
+    const linePrefix = `- Directive [${directiveId(d)}]: `;
+    const lineChars = linePrefix.length + d.directive.length;
+    // Always inject at least one directive, then apply cap
+    if (out.length > 0 && chars + lineChars > MAX_INJECTED_CHARS) break;
+    if (out.length >= MAX_INJECTED) break;
+    chars += lineChars;
     out.push({ ...d, id: directiveId(d) });
   }
   return out;

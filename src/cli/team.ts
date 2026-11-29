@@ -2,6 +2,7 @@ import { getAgent } from '../agents/definitions.js';
 import { inferTaskEvidenceIntent, QUOTED_LITERAL } from '../team/task-evidence-intent.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { updateModeState, startMode, readModeState } from '../modes/base.js';
 import { getStateFilePath, getStatePath, validateSessionId } from '../mcp/state-paths.js';
 import { monitorTeam, resumeTeam, shutdownTeam, startTeam, type TeamRuntime, type TeamSnapshot } from '../team/runtime.js';
@@ -1386,6 +1387,28 @@ async function persistTeamShutdownModeState(
 }
 
 
+const EXPLICIT_TICKET_ID = /\b(?:[A-Z][A-Z0-9]+-\d+|#\d+)\b/;
+
+export function buildLaunchPreflightLines(
+  cwd: string,
+  task: string,
+  metadata: { decomposition_source: string; fallback_reason?: string },
+  inGitRepo: boolean,
+): string[] {
+  const lines = [
+    `cwd: ${cwd}`,
+    `decomposition_source: ${metadata.decomposition_source}`,
+  ];
+  if (metadata.fallback_reason) lines.push(`fallback_reason: ${metadata.fallback_reason}`);
+  if (!inGitRepo && metadata.decomposition_source === 'legacy_text' && EXPLICIT_TICKET_ID.test(task)) {
+    lines.push(
+      'warning: task names explicit ticket ids, but cwd is not inside a git repository and no DAG handoff is available; ' +
+      'workers get generic text lanes, not the named tickets. Relaunch from the intended repository if this is not intended.',
+    );
+  }
+  return lines;
+}
+
 async function renderStartSummary(runtime: TeamRuntime, staffingPlan?: FollowupStaffingPlan): Promise<void> {
   console.log(`Team started: ${runtime.teamName}`);
   console.log(`tmux target: ${runtime.sessionName}`);
@@ -1811,5 +1834,7 @@ export async function teamCommand(args: string[], _options: TeamCliOptions = {})
   if (executionPlan.overOrchestrationNotice) {
     console.log(`${executionPlan.overOrchestrationNotice.code}: ${executionPlan.overOrchestrationNotice.message}`);
   }
+  const inGitRepo = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'ignore' }).status === 0;
+  if (executionPlan.metadata) for (const line of buildLaunchPreflightLines(cwd, parsed.task, executionPlan.metadata, inGitRepo)) console.log(line);
   await renderStartSummary(runtime, staffingPlan);
 }

@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { buildLeaderMonitoringHints, parseTeamStartArgs, teamCommand } from '../team.js';
+import { buildLaunchPreflightLines, buildLeaderMonitoringHints, parseTeamStartArgs, teamCommand } from '../team.js';
 import { readModeState } from '../../modes/base.js';
 import { readApprovedExecutionLaunchHint } from '../../planning/artifacts.js';
 import { buildRepoAwareTeamExecutionPlan } from '../../team/repo-aware-decomposition.js';
@@ -3805,4 +3805,28 @@ process.on('SIGTERM', () => process.exit(0));
     );
   });
 
+});
+
+describe('buildLaunchPreflightLines', () => {
+  const legacy = { decomposition_source: 'legacy_text', fallback_reason: 'dag_handoff_not_approved_for_invocation' };
+  const task = 'Work on TASK-1, TASK-2';
+
+  it('prints cwd, decomposition source and fallback reason', () => {
+    const lines = buildLaunchPreflightLines('/x', task, legacy, true);
+    assert.deepEqual(lines, [
+      'cwd: /x',
+      'decomposition_source: legacy_text',
+      'fallback_reason: dag_handoff_not_approved_for_invocation',
+    ]);
+  });
+
+  it('warns when ticket ids are named outside a git repo with legacy text decomposition', () => {
+    const lines = buildLaunchPreflightLines('/x', task, legacy, false);
+    assert.match(lines.at(-1) ?? '', /^warning: .*not inside a git repository/);
+  });
+
+  it('does not warn without ticket ids or with a DAG handoff', () => {
+    assert.equal(buildLaunchPreflightLines('/x', 'refactor things', legacy, false).length, 3);
+    assert.equal(buildLaunchPreflightLines('/x', task, { decomposition_source: 'dag_sidecar' }, false).length, 2);
+  });
 });

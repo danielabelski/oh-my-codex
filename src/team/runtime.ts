@@ -153,7 +153,7 @@ import { synthesizeDelegationPlan } from './delegation-policy.js';
 import { coordinationPlansEqual, synthesizeCoordinationPlan, synthesizeCoordinationPlans } from './coordination-protocol.js';
 import { loadRolePrompt } from './role-router.js';
 import { composeRoleInstructionsForRole } from '../agents/native-config.js';
-import { codexPromptsDir } from '../utils/paths.js';
+import { codexPromptsDir, resolveProjectMemoryPath } from '../utils/paths.js';
 import { formatDirectiveLines } from '../utils/directives.js';
 import { isTerminalPhase, type TeamPhase, type TerminalPhase } from './orchestrator.js';
 import {
@@ -5241,9 +5241,19 @@ export async function assignTask(
         }, cwd)) ?? claim.task;
     // Re-read standing directives on every assignment so ones added mid-run reach active workers.
     let directiveLines: string[] = [];
-    try { directiveLines = formatDirectiveLines(JSON.parse(await readFile(join(cwd, '.omx', 'project-memory.json'), 'utf-8'))); } catch { /* no project memory */ }
+    const projectMemoryPath = resolveProjectMemoryPath(cwd);
+    if (projectMemoryPath) {
+      try {
+        const data = JSON.parse(await readFile(projectMemoryPath, 'utf-8'));
+        directiveLines = formatDirectiveLines(data);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          console.error(`Failed to read project memory from ${projectMemoryPath}:`, err);
+        }
+      }
+    }
     const inbox = generateTaskAssignmentInbox(workerName, sanitized, taskForInbox, { approvedContextSection })
-      + (directiveLines.length ? `\n## Standing directives (override the task above)\n\n${directiveLines.join('\n')}\n` : '');
+      + (directiveLines.length ? `\n## Standing project directives\n\n${directiveLines.join('\n')}\n` : '');
     const maxAssignRetries = 2;
     const assignRetryDelayS = 2;
     let outcome: DispatchOutcome = { ok: false, transport: 'none', reason: 'not_attempted' };

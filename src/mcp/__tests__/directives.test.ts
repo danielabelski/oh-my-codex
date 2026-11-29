@@ -92,8 +92,9 @@ describe('project-memory directives (#4231)', () => {
         delivered = true;
       } else await new Promise((r) => setTimeout(r, 20));
     }
+    assert.ok(delivered, 'expected directive dispatch to be delivered');
     await assignment;
     const inbox = await readFile(join(cwd, '.omx', 'state', 'team', team, 'workers', 'worker-1', 'inbox.md'), 'utf-8');
-    assert.match(inbox, /Standing directives[\s\S]*MIDRUN_DIRECTIVE/);
+    assert.match(inbox, /Standing project directives[\s\S]*MIDRUN_DIRECTIVE/);
   }));
 });

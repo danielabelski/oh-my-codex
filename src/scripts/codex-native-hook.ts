@@ -2429,9 +2429,18 @@ async function buildSessionStartContext(
     if (techStack && !alreadyInStartupInstructions("Stack", techStack)) summary.push(`- stack: ${techStack}`);
     if (conventions && !alreadyInStartupInstructions("Conventions", conventions)) summary.push(`- conventions: ${conventions}`);
     if (build && !alreadyInStartupInstructions("Build", build)) summary.push(`- build: ${build}`);
-    // The overlay writes these exact lines into startup instructions; skip only exact duplicates.
-    const startupLines = new Set(startupMemory.split(/\r?\n/).map((line) => line.trim().replace(/\s+/g, " ")));
-    summary.push(...formatDirectiveLines(projectMemory).filter((line) => !startupLines.has(line.replace(/\s+/g, " "))));
+    // The overlay writes these exact lines into startup instructions; skip directives already present.
+    // Dedupe by directive ID to handle multi-line directives correctly.
+    const startupIdRegex = /- Directive \[([^\]]+)\]/g;
+    const startupIds = new Set<string>();
+    let match;
+    while ((match = startupIdRegex.exec(startupMemory)) !== null) {
+      startupIds.add(match[1]);
+    }
+    summary.push(...formatDirectiveLines(projectMemory).filter((line) => {
+      const idMatch = /- Directive \[([^\]]+)\]/.exec(line);
+      return idMatch ? !startupIds.has(idMatch[1]) : true;
+    }));
     if (notes.length > 0) {
       const firstNote = notes[0] as Record<string, unknown>;
       const note = safeContextSnippet(firstNote.content);

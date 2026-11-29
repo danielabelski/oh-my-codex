@@ -1753,13 +1753,8 @@ export function consumeDirectChildReopenContext(
     const failedTargets = savedSubagents.filter((entry) => entry.resumeFailedAt || entry.resumeFailureReason);
     const now = new Date().toISOString();
     const resumeAgentAvailability = getResumeAgentAvailability(context.availableTools, context.unsupportedNativeSubagentEvidence);
-    // Only record resume requests when the tool is provably available; unknown does not warrant recording intent to call
-    if (resumeAgentAvailability === 'available' && reopenTargets.length) {
-      for (const target of reopenTargets) {
-        session.threads[target.threadId] = { ...session.threads[target.threadId]!, resume_requested_at: now };
-      }
-    }
-    if ((resumeAgentAvailability === 'available' && reopenTargets.length) || changed) {
+    // Discovery is read-only: listing a handle is not a resume request. Discovery does not write resume_requested_at.
+    if (changed) {
       session.updated_at = now;
       lock.assertOwnership();
       writeSubagentTrackingStateSync(cwd, state, lock.publish);

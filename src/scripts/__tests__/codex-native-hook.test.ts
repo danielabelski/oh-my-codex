@@ -4001,9 +4001,10 @@ describe("codex native hook dispatch", { concurrency: false }, () => {
       const tracking = JSON.parse(await readFile(join(stateDir, "subagent-tracking.json"), "utf-8")) as {
         sessions?: Record<string, { threads?: Record<string, { resume_requested_at?: string }> }>;
       };
-      assert.match(
-        tracking.sessions?.[sessionId]?.threads?.["thread-architect-reopen"]?.resume_requested_at ?? "",
-        /^\d{4}-\d{2}-\d{2}T/,
+      // Discovery is read-only and does not write resume_requested_at
+      assert.equal(
+        tracking.sessions?.[sessionId]?.threads?.["thread-architect-reopen"]?.resume_requested_at,
+        undefined,
       );
     } finally {
       await rm(cwd, { recursive: true, force: true });
@@ -4052,7 +4053,8 @@ describe("codex native hook dispatch", { concurrency: false }, () => {
         assert.equal(tracking.sessions[rootNativeSessionId].threads[rootNativeSessionId].resume_requested_at, undefined);
         assert.equal(tracking.sessions[rootNativeSessionId].threads[rootNativeSessionId].direct_child_root_id, undefined);
         assert.equal(tracking.sessions[rootNativeSessionId].leader_thread_id, rootNativeSessionId);
-        assert.match(tracking.sessions[canonicalSessionId].threads[childId].resume_requested_at, /^\d{4}-\d{2}-\d{2}T/);
+        // Discovery is read-only and does not write resume_requested_at
+        assert.equal(tracking.sessions[canonicalSessionId].threads[childId].resume_requested_at, undefined);
       } finally {
         await rm(cwd, { recursive: true, force: true });
       }
@@ -4097,7 +4099,8 @@ describe("codex native hook dispatch", { concurrency: false }, () => {
       assert.equal(tracking.sessions[canonicalSessionId].threads[rootNativeSessionId].kind, "leader");
       assert.equal(tracking.sessions[canonicalSessionId].leader_thread_id, rootNativeSessionId);
       assert.equal(tracking.sessions[canonicalSessionId].threads[rootNativeSessionId].resume_requested_at, undefined);
-      assert.match(tracking.sessions[canonicalSessionId].threads[childId].resume_requested_at, /^\d{4}-\d{2}-\d{2}T/);
+      // Discovery is read-only and does not write resume_requested_at
+      assert.equal(tracking.sessions[canonicalSessionId].threads[childId].resume_requested_at, undefined);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

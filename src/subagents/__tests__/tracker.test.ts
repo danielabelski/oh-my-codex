@@ -203,7 +203,7 @@ describe('subagents/tracker', () => {
       assert.match(context, /resume_agent\("direct"\)/);
       assert.doesNotMatch(context, /resume_agent\("root"\)|resume_agent\("nested"\)|resume_agent\("revoked"\)/);
       const persisted = JSON.parse(readFileSync(path, 'utf8'));
-      assert.match(persisted.sessions.root.threads.direct.resume_requested_at, /^\d{4}-\d{2}-\d{2}T/);
+      assert.equal(persisted.sessions.root.threads.direct.resume_requested_at, undefined);
       assert.equal(persisted.sessions.root.threads.root.resume_requested_at, undefined);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
@@ -1007,19 +1007,21 @@ describe('subagents/tracker', () => {
     }
   });
 
-  it('linearizes reopen before a later revocation and denies subsequent reopen', () => {
+  it('linearizes reopen discovery before a later revocation and denies subsequent reopen', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'omx-3284-tracker-reopen-first-'));
     try {
       recordNativeSubagentAuthorityObservation(cwd, { sessionIds: ['canonical', 'root'], childThreadId: 'child', parentThreadId: 'root', rootNativeSessionId: 'root' });
       const first = consumeDirectChildReopenContext(cwd, { sessionId: 'canonical', rootNativeSessionId: 'root', source: 'resume', availableTools: ['resume_agent'] }) ?? '';
       assert.match(first, /resume_agent\("child"\)/);
-      const requestedAt = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child.resume_requested_at;
-      assert.match(requestedAt, /^\d{4}-\d{2}-\d{2}T/);
+      // Discovery is read-only and does not write resume_requested_at
+      const afterDiscovery = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child;
+      assert.equal(afterDiscovery.resume_requested_at, undefined);
+      // Later revocation denies reopen
       recordNativeSubagentAuthorityObservation(cwd, { sessionIds: ['canonical', 'other-root'], childThreadId: 'child', parentThreadId: 'other-root', rootNativeSessionId: 'other-root' });
       assert.equal(consumeDirectChildReopenContext(cwd, { sessionId: 'canonical', rootNativeSessionId: 'root', source: 'resume' }), null);
-      const revoked = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8'));
-      assert.equal(revoked.sessions.canonical.threads.child.resume_requested_at, requestedAt);
-      assert.equal(revoked.sessions.canonical.threads.child.reopen_authority_revoked, true);
+      const revoked = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child;
+      assert.equal(revoked.resume_requested_at, undefined);
+      assert.equal(revoked.reopen_authority_revoked, true);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -1053,34 +1055,24 @@ describe('subagents/tracker', () => {
     }
   });
 
-  it('serializes queued revocation behind completed reopen publication', async () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'omx-3284-tracker-contended-reopen-first-'));
-    const readyPath = join(cwd, 'revoke-contended');
-    const resultPath = join(cwd, 'revoke-result.json');
-    let competitor: ReturnType<typeof spawn> | undefined;
+  it('denies reopen after a revocation, even when candidates are still discoverable', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'omx-3284-tracker-revoke-after-reopen-discovery-'));
     try {
       recordNativeSubagentAuthorityObservation(cwd, { sessionIds: ['canonical', 'root'], childThreadId: 'child', parentThreadId: 'root', rootNativeSessionId: 'root', authorityEvidence: 'valid' });
-      __setCrossProcessPublishBarrierForTest(() => {
-        competitor = spawnAuthorityCompetitor(cwd, 'revoke', readyPath, resultPath);
-        waitForFileSync(readyPath, 10_000);
-      });
+      // First discovery identifies child as viable
       const first = consumeDirectChildReopenContext(cwd, { sessionId: 'canonical', rootNativeSessionId: 'root', source: 'resume', availableTools: ['resume_agent'] }) ?? '';
-      __setCrossProcessPublishBarrierForTest(null);
       assert.match(first, /resume_agent\("child"\)/);
-      const requestedAt = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child.resume_requested_at;
-      assert.match(requestedAt, /^\d{4}-\d{2}-\d{2}T/);
-      assert.ok(competitor);
-      await waitForChildExit(competitor);
-      const result = JSON.parse(readFileSync(resultPath, 'utf8'));
-      assert.equal(result.observedContention, true);
-      assert.equal(result.result, 'revoked');
+      // Discovery is read-only and does not write resume_requested_at
+      const afterDiscovery = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child;
+      assert.equal(afterDiscovery.resume_requested_at, undefined);
+      // A later revocation denies reopen
+      recordNativeSubagentAuthorityObservation(cwd, { sessionIds: ['canonical', 'other-root'], childThreadId: 'child', parentThreadId: 'other-root', rootNativeSessionId: 'other-root' });
+      // Second discovery should return null (reopen denied)
       assert.equal(consumeDirectChildReopenContext(cwd, { sessionId: 'canonical', rootNativeSessionId: 'root', source: 'resume' }), null);
-      const revoked = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8'));
-      assert.equal(revoked.sessions.canonical.threads.child.resume_requested_at, requestedAt);
-      assert.equal(revoked.sessions.canonical.threads.child.reopen_authority_revoked, true);
+      const revoked = JSON.parse(readFileSync(subagentTrackingPath(cwd), 'utf8')).sessions.canonical.threads.child;
+      assert.equal(revoked.resume_requested_at, undefined);
+      assert.equal(revoked.reopen_authority_revoked, true);
     } finally {
-      __setCrossProcessPublishBarrierForTest(null);
-      await stopChild(competitor);
       rmSync(cwd, { recursive: true, force: true });
     }
   });

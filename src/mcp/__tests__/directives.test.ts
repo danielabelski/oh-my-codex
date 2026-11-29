@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleMemoryToolCall } from '../memory-server.js';
 import { generateOverlay } from '../../hooks/agents-overlay.js';
 import { dispatchCodexNativeHook } from '../../scripts/codex-native-hook.js';
 import { createTask, initTeamState, listDispatchRequests, readTeamConfig, transitionDispatchRequest, saveTeamConfig } from '../../team/state.js';
 import { assignTask } from '../../team/runtime.js';
+
+process.env.OMX_MEMORY_SERVER_DISABLE_AUTO_START = '1'; // keep the stdio server from holding the process open
+const { handleMemoryToolCall } = await import('../memory-server.js');
 
 const call = async (cwd: string, name: string, args: Record<string, unknown> = {}) => {
   const r = await handleMemoryToolCall({ params: { name: `project_memory_${name}`, arguments: { workingDirectory: cwd, ...args } } });

@@ -1360,7 +1360,7 @@ describe('#4234 review fixes', () => {
   it('redacts credentials in public issue drafts', () => {
     const finding = { ...(triage(evaluateChecks(snapshot({ state: { ...snapshot().state, nativeStop: { sessions: { s: { ordinary_no_progress_guard: { repeat_count: 9, last_seen_at: new Date(NOW).toISOString() } } } } } })))[0] as Finding), analysis: 'Authorization: Bearer abc.def-ghi' };
     const { body } = buildIssueDraft(
-      { ...finding, evidence: ['[\"access_token\":\"sekret-1\"}', 'ghp_abc123def456ghi789jkl012mno345pqr678', 'gho_xyz789abc012def345ghi678jkl901mno234pqr', 'github_pat_11_abcdefghijklmnopqrst123456789abcdefgh', 'AKIA1234567890ABCDEF'] },
+      { ...finding, evidence: ['{"access_token":"sekret-1"}', 'ghp_abc123def456ghi789jkl012mno345pqr678', 'gho_xyz789abc012def345ghi678jkl901mno234pqr', 'github_pat_11_abcdefghijklmnopqrst123456789abcdefgh', 'AKIA1234567890ABCDEF'] },
       { prompt: 'refresh_token=sekret-2', version: '1', selection: { selected: null, mode: 'none', reason: 't', candidates: [] }, platform: 'linux' }
     );
     assert.doesNotMatch(body, /sekret|abc\.def|abc123def456ghi789jkl012mno345pqr678|xyz789abc012def345ghi678jkl901mno234pqr|abcdefghijklmnopqrst123456789abcdefgh|1234567890ABCDEF/);

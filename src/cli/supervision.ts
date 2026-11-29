@@ -1112,12 +1112,7 @@ export function rolloutCwd(path: string): string | null {
     let head: string;
     try {
       const buf = Buffer.alloc(8192);
-      const readBytes = readSync(fd, buf, 0, buf.length, 0);
-      const bufView = buf.subarray(0, readBytes);
-      // UTF-8-safe cut: find newline at byte level before decoding to avoid splitting multi-byte chars
-      const newlineIndex = bufView.indexOf(0x0A); // 0x0A is '\n'
-      const lineEndIndex = newlineIndex >= 0 ? newlineIndex : readBytes;
-      head = bufView.subarray(0, lineEndIndex).toString('utf-8');
+      head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf-8').split('\n', 1)[0] ?? '';
     } finally {
       closeSync(fd);
     }

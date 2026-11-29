@@ -154,6 +154,7 @@ import { coordinationPlansEqual, synthesizeCoordinationPlan, synthesizeCoordinat
 import { loadRolePrompt } from './role-router.js';
 import { composeRoleInstructionsForRole } from '../agents/native-config.js';
 import { codexPromptsDir } from '../utils/paths.js';
+import { formatDirectiveLines } from '../utils/directives.js';
 import { isTerminalPhase, type TeamPhase, type TerminalPhase } from './orchestrator.js';
 import {
   resolveTeamWorkerLaunchDiagnostics,
@@ -5238,7 +5239,11 @@ export async function assignTask(
           delegation: task.delegation ?? synthesizeDelegationPlan(task),
           coordination: task.coordination?.source === 'explicit' ? task.coordination : currentCoordinationPlan,
         }, cwd)) ?? claim.task;
-    const inbox = generateTaskAssignmentInbox(workerName, sanitized, taskForInbox, { approvedContextSection });
+    // Re-read standing directives on every assignment so ones added mid-run reach active workers.
+    let directiveLines: string[] = [];
+    try { directiveLines = formatDirectiveLines(JSON.parse(await readFile(join(cwd, '.omx', 'project-memory.json'), 'utf-8'))); } catch { /* no project memory */ }
+    const inbox = generateTaskAssignmentInbox(workerName, sanitized, taskForInbox, { approvedContextSection })
+      + (directiveLines.length ? `\n## Standing directives (override the task above)\n\n${directiveLines.join('\n')}\n` : '');
     const maxAssignRetries = 2;
     const assignRetryDelayS = 2;
     let outcome: DispatchOutcome = { ok: false, transport: 'none', reason: 'not_attempted' };

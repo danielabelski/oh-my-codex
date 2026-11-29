@@ -14,6 +14,7 @@
  * - Session metadata
  */
 
+import { formatDirectiveLines } from "../utils/directives.js";
 import { readFile, writeFile, mkdir, rm } from "fs/promises";
 import { dirname, join } from "path";
 import { existsSync } from "fs";
@@ -257,14 +258,7 @@ async function readProjectMemorySummary(cwd: string): Promise<string> {
     if (data.techStack) parts.push(`- Stack: ${data.techStack}`);
     if (data.conventions) parts.push(`- Conventions: ${data.conventions}`);
     if (data.build) parts.push(`- Build: ${data.build}`);
-    if (data.directives && Array.isArray(data.directives)) {
-      const highPriority = data.directives.filter(
-        (d: { priority?: string }) => d.priority === "high",
-      );
-      for (const d of highPriority.slice(0, 3)) {
-        parts.push(`- Directive: ${d.directive}`);
-      }
-    }
+    parts.push(...formatDirectiveLines(data));
     return parts.join("\n");
   } catch {
     return "";

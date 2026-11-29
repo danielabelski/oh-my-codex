@@ -20,7 +20,7 @@ import { dirname, join } from "path";
 import { existsSync } from "fs";
 import {
   omxNotepadPath,
-  omxProjectMemoryPath,
+  resolveProjectMemoryPath,
   omxStateDir,
   packageRoot,
 } from "../utils/paths.js";
@@ -249,8 +249,8 @@ async function readNotepadPriority(cwd: string): Promise<string> {
 }
 
 async function readProjectMemorySummary(cwd: string): Promise<string> {
-  const memPath = omxProjectMemoryPath(cwd);
-  if (!existsSync(memPath)) return "";
+  const memPath = resolveProjectMemoryPath(cwd);
+  if (!memPath) return "";
 
   try {
     const data = JSON.parse(await readFile(memPath, "utf-8"));

@@ -6978,6 +6978,32 @@ export function onHookEvent(event) {
     });
   }
 
+  it("delivers a directive added after launch even when its text is a suffix of a startup directive", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "omx-startup-directive-suffix-"));
+    const previous = process.env.OMX_STARTUP_MODEL_INSTRUCTIONS_FILE;
+    const sessionId = "sess-startup-directive-suffix";
+    try {
+      const launched = { directive: "UNIQUE_DIRECTIVE_MARKER preserve evidence", priority: "high" };
+      await writeJson(join(cwd, ".omx", "project-memory.json"), { directives: [launched] });
+      const overlay = await generateOverlay(cwd, sessionId);
+      process.env.OMX_STARTUP_MODEL_INSTRUCTIONS_FILE = await writeSessionModelInstructionsFile(cwd, sessionId, overlay);
+      await writeJson(join(cwd, ".omx", "project-memory.json"), {
+        directives: [launched, { directive: "preserve evidence", priority: "high" }],
+      });
+      const result = await dispatchCodexNativeHook(
+        { hook_event_name: "SessionStart", cwd, session_id: sessionId, source: "startup" },
+        { cwd, sessionOwnerPid: process.pid },
+      );
+      const context = String((result.outputJson as { hookSpecificOutput?: { additionalContext?: string } })?.hookSpecificOutput?.additionalContext ?? JSON.stringify(result.outputJson));
+      assert.match(context, /- Directive \[[^\]]+\]: preserve evidence(?:\\n|\n|$)/);
+      assert.doesNotMatch(context, /UNIQUE_DIRECTIVE_MARKER/);
+    } finally {
+      if (previous === undefined) delete process.env.OMX_STARTUP_MODEL_INSTRUCTIONS_FILE;
+      else process.env.OMX_STARTUP_MODEL_INSTRUCTIONS_FILE = previous;
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("includes persisted project-memory summary in SessionStart context", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "omx-native-hook-session-memory-"));
     try {

@@ -2378,14 +2378,8 @@ async function buildSessionStartContext(
     }
   }
   const startupMemory = startupInstructions.match(/(?:^|\n)\*\*Project Context:\*\*\r?\n([\s\S]*?)(?=\r?\n\r?\n|$)/)?.[1] ?? "";
-  const alreadyInStartupInstructions = (label: string, value: string): boolean => {
-    const normalizedValue = value.trim().replace(/\s+/g, " ");
-    return startupMemory.split(/\r?\n/).some(line => {
-      const normalized = line.trim().replace(/\s+/g, " ");
-      // Handle both old format "- Label: value" and new format "- Label [id]: value"
-      return normalized === `- ${label}: ${normalizedValue}` || normalized.includes(`- ${label} [`) && normalized.endsWith(normalizedValue);
-    });
-  };
+  const alreadyInStartupInstructions = (label: string, value: string): boolean =>
+    startupMemory.split(/\r?\n/).some(line => line.trim().replace(/\s+/g, " ") === `- ${label}: ${value}`);
   const startupPriority = startupInstructions.match(/(?:^|\n)\*\*Priority Notes:\*\*\r?\n([\s\S]*?)(?=\r?\n\r?\n|$)/)?.[1]
     .replace(/\s+/g, " ").trim();
 
@@ -2435,15 +2429,9 @@ async function buildSessionStartContext(
     if (techStack && !alreadyInStartupInstructions("Stack", techStack)) summary.push(`- stack: ${techStack}`);
     if (conventions && !alreadyInStartupInstructions("Conventions", conventions)) summary.push(`- conventions: ${conventions}`);
     if (build && !alreadyInStartupInstructions("Build", build)) summary.push(`- build: ${build}`);
-    for (const directiveLine of formatDirectiveLines(projectMemory)) {
-      const match = directiveLine.match(/^- Directive \[.+?\]: (.+)$/);
-      if (match) {
-        const directiveText = match[1];
-        if (!alreadyInStartupInstructions("Directive", directiveText)) summary.push(directiveLine);
-      } else {
-        summary.push(directiveLine);
-      }
-    }
+    // The overlay writes these exact lines into startup instructions; skip only exact duplicates.
+    const startupLines = new Set(startupMemory.split(/\r?\n/).map((line) => line.trim().replace(/\s+/g, " ")));
+    summary.push(...formatDirectiveLines(projectMemory).filter((line) => !startupLines.has(line.replace(/\s+/g, " "))));
     if (notes.length > 0) {
       const firstNote = notes[0] as Record<string, unknown>;
       const note = safeContextSnippet(firstNote.content);

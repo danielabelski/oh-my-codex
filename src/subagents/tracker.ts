@@ -1229,6 +1229,14 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
     if (!subagentActivityUpdateNeeded(existingThread, timestamp)) return normalized;
   }
   const existingLeaderThreadId = existingSession.leader_thread_id?.trim();
+  // An unclassified turn is only descriptive lifecycle evidence for an
+  // already-classified thread (or a previously verified leader boundary).
+  // It must never create a new thread, because inferring `kind: 'leader'` for
+  // the first unclassified notification promotes an arbitrary child and hides
+  // its true root. New threads require explicit classification from a caller
+  // with verified root/child context.
+  const existingLeaderMatch = !existingThread && Boolean(existingLeaderThreadId) && existingLeaderThreadId === threadId;
+  if (!existingThread && !requestedKind && !existingLeaderMatch) return normalized;
   // `leader_thread_id` is the session's top-level leader boundary.  A native
   // subagent can itself be the immediate parent of a nested native role, but
   // that must not reclassify known subagent evidence as the session leader.
@@ -1244,7 +1252,11 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
     ? 'leader'
     : requestedKind === 'leader' && existingKind === 'subagent'
       ? 'subagent'
-      : (requestedKind ?? (threadId === leaderThreadId ? 'leader' : (existingKind ?? 'subagent')));
+      : requestedKind === 'subagent'
+        ? 'subagent'
+        : requestedKind === 'leader'
+          ? (threadId === leaderThreadId ? 'leader' : (existingKind ?? 'subagent'))
+          : (existingKind ?? (threadId === leaderThreadId ? 'leader' : 'subagent'));
   const requestedStatus = normalizeSubagentStatus(input.status);
   const preservedStatus = normalizeSubagentStatus(existingThread?.status);
   const preserveCompletionEvidence = input.preserveCompletionEvidence === true;
@@ -1665,15 +1677,27 @@ export function recordNativeSubagentAuthorityObservation(
         }
       }
     }
+    // Only an attested direct child of the native root may promote its parent
+    // thread to the session leader boundary. A nested parent or unverified
+    // observation stays descriptive and cannot create a leader.
+    const verifiedRootParentId = authorityEvidence === 'valid' && !globalConflict
+      && rootNativeSessionId && parentThreadId === rootNativeSessionId
+      ? rootNativeSessionId
+      : undefined;
     for (const sessionId of sessionIds) {
       if (parentThreadId && parentThreadId !== childThreadId) {
-        next = recordSubagentTurn(next, { sessionId, threadId: parentThreadId, kind: 'leader', timestamp });
+        next = recordSubagentTurn(next, {
+          sessionId,
+          threadId: parentThreadId,
+          ...(verifiedRootParentId ? { kind: 'leader' as const } : {}),
+          timestamp,
+        });
       }
       next = recordSubagentTurn(next, {
         sessionId,
         threadId: childThreadId,
         kind: 'subagent',
-        ...(parentThreadId && parentThreadId !== childThreadId ? { leaderThreadId: parentThreadId } : {}),
+        ...(verifiedRootParentId ? { leaderThreadId: verifiedRootParentId } : {}),
         mode: observation.mode,
         agentNickname: observation.agentNickname,
         agentPath: observation.agentPath,
@@ -2022,6 +2046,38 @@ function repairPersistedRootIdentityInState(
     if (correlatedSession.threads[rootNativeSessionId] && correlatedSession.leader_thread_id !== rootNativeSessionId) {
       correlatedSession.leader_thread_id = rootNativeSessionId;
       sessionChanged = true;
+    }
+    if (correlated && correlatedSession.threads[rootNativeSessionId]?.kind === 'leader') {
+      for (const [threadId, thread] of Object.entries(correlatedSession.threads)) {
+        if (threadId === rootNativeSessionId || thread.kind !== 'leader') continue;
+        // The canonical storage key is ambiguous identity evidence, so keep
+        // the documented non-destructive quarantine behavior for that one id.
+        if (threadId === sessionId && sessionId !== rootNativeSessionId) continue;
+        thread.kind = 'subagent';
+        sessionChanged = true;
+      }
+    } else if (correlated && !correlatedSession.threads[rootNativeSessionId]) {
+      const claimedLeaderId = correlatedSession.leader_thread_id?.trim();
+      const claimedLeader = claimedLeaderId ? correlatedSession.threads[claimedLeaderId] : undefined;
+      // Only a thread explicitly promoted to leader is conclusively a false
+      // leader. A leader boundary naming a subagent thread is contradictory
+      // evidence and must stay fail-closed rather than being rewritten here.
+      if (claimedLeaderId && claimedLeaderId !== rootNativeSessionId && claimedLeaderId !== sessionId
+        && claimedLeader?.kind === 'leader') {
+        claimedLeader.kind = 'subagent';
+        // The verified root has no thread entry yet: establish the leader
+        // boundary from root identity instead of preserving a false child
+        // leader created by an unclassified notification.
+        correlatedSession.leader_thread_id = rootNativeSessionId;
+        correlatedSession.threads[rootNativeSessionId] = {
+          thread_id: rootNativeSessionId,
+          kind: 'leader',
+          first_seen_at: repairTimestamp,
+          last_seen_at: repairTimestamp,
+          turn_count: 1,
+        };
+        sessionChanged = true;
+      }
     }
     if (sessionChanged) {
       correlatedSession.updated_at = repairTimestamp;

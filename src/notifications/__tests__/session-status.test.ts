@@ -63,12 +63,12 @@ describe('session-status helper', () => {
       });
 
       let tracking = createSubagentTrackingState();
-      for (const [threadId, turnId] of [
-        ['leader-thread', 'turn-1'],
-        ['a1b2c3-thread', 'turn-2'],
-        ['d4e5f6-thread', 'turn-3'],
-        ['g7h8i9-thread', 'turn-4'],
-        ['j0k1l2-thread', 'turn-5'],
+      for (const [threadId, turnId, kind] of [
+        ['leader-thread', 'turn-1', 'leader'],
+        ['a1b2c3-thread', 'turn-2', 'subagent'],
+        ['d4e5f6-thread', 'turn-3', 'subagent'],
+        ['g7h8i9-thread', 'turn-4', 'subagent'],
+        ['j0k1l2-thread', 'turn-5', 'subagent'],
       ] as const) {
         tracking = recordSubagentTurn(tracking, {
           sessionId: 'sess-1',
@@ -76,6 +76,7 @@ describe('session-status helper', () => {
           turnId,
           timestamp: '2026-03-20T00:04:00.000Z',
           mode: 'ralph',
+          kind,
         });
       }
       await writeSubagentTrackingState(wd, tracking);

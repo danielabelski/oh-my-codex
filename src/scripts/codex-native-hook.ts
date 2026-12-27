@@ -23862,6 +23862,7 @@ export async function dispatchCodexNativeHook(
         await recordSubagentTurnForSession(cwd, {
           sessionId: canonicalSessionId.trim(),
           threadId: threadId.trim(),
+          kind: "subagent",
           completed: false,
           timestamp: new Date().toISOString(),
         }).catch(() => {});
@@ -24028,6 +24029,7 @@ export async function dispatchCodexNativeHook(
             await recordSubagentTurnForSession(cwd, {
               sessionId: canonicalSessionId.trim(),
               threadId: threadId.trim(),
+              kind: "subagent",
               turnId,
               completed: true,
               completionSource: 'native_stop_event',

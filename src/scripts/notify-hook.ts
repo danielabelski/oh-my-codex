@@ -495,6 +495,7 @@ interface LeaderNotifyWriteDecision {
   readonly context: ResolvedPromptTurnContext;
   readonly pointerContext: SessionPointerContext;
   readonly scope?: NotifyStateScope;
+  readonly verifiedLeaderThreadIds: readonly string[];
 }
 
 async function preflightLeaderNotifyTarget(
@@ -549,12 +550,25 @@ async function resolveLeaderNotifyWriteDecision(
     forkScopeExists,
     nowIso: new Date().toISOString(),
   });
+  const pointerState = selectedPointer.status === 'usable' ? selectedPointer.state : undefined;
   const preflightedContext = await preflightLeaderNotifyTarget(stateDir, context);
-  if (preflightedContext.status !== 'authorized') return { context: preflightedContext, pointerContext };
-  if (context.status !== 'authorized') return { context, pointerContext };
+  const authorizedContext = preflightedContext.status === 'authorized'
+    ? preflightedContext
+    : context.status === 'authorized'
+      ? context
+      : null;
+  const allowedOwners = new Set(authorizedContext?.authorization.allowedOwnerCodexSessionIds ?? []);
+  const verifiedLeaderThreadIds = [...new Set([
+    normalizeSessionId(pointerState?.native_session_id),
+    normalizeSessionId(pointerState?.owner_codex_session_id),
+    normalizeSessionId(pointerState?.codex_session_id),
+  ].filter((id): id is string => typeof id === 'string' && id.length > 0 && allowedOwners.has(id)))];
+  if (preflightedContext.status !== 'authorized') return { context: preflightedContext, pointerContext, verifiedLeaderThreadIds };
+  if (context.status !== 'authorized') return { context, pointerContext, verifiedLeaderThreadIds };
   return {
     context: preflightedContext,
     pointerContext,
+    verifiedLeaderThreadIds,
     scope: {
       targetSessionId: preflightedContext.authorization.targetSessionId,
       ownerCodexSessionId: preflightedContext.authorization.ownerCodexSessionId,
@@ -741,6 +755,7 @@ async function main() {
       const threadId = safeString(payload['thread-id'] || payload.thread_id || '');
       const turnId = safeString(payload['turn-id'] || payload.turn_id || '');
       const effectiveSessionId = getEffectiveSessionId();
+      const isVerifiedLeaderThread = Boolean(leaderWriteDecision?.verifiedLeaderThreadIds.includes(threadId));
       if (effectiveSessionId && threadId) {
         const { readSubagentTrackingState, recordSubagentTurnForSession } = await import('../subagents/tracker.js');
         const { resolveSubagentFinalOutputReference } = await import('../subagents/output.js');
@@ -769,6 +784,7 @@ async function main() {
           await recordSubagentTurnForSession(cwd, {
             sessionId: effectiveSessionId,
             threadId,
+            ...(isVerifiedLeaderThread ? { kind: 'leader' as const, leaderThreadId: threadId } : {}),
             ...(turnId ? { turnId } : {}),
             timestamp: new Date().toISOString(),
             mode: safeString(payload.mode || ''),

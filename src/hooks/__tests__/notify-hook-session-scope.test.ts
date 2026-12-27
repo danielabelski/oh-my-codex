@@ -663,7 +663,67 @@ esac
       assert.equal(after?.completed_at, before.completed_at);
       assert.equal(after?.status, 'closed');
       assert.equal(after?.native_started_at, before.native_started_at);
+      assert.equal(after?.kind, 'subagent');
+      assert.equal((await readSubagentTrackingState(wd)).sessions[sessionId]?.leader_thread_id, root);
       assert.equal((await readAllState(wd)).nativeAgents?.some((agent) => agent.name === child), false);
+    } finally {
+      await rm(wd, { recursive: true, force: true });
+    }
+  });
+
+  it('does not promote a notify-fallback child notification to leader before the root is tracked', async () => {
+    const wd = await mkdtemp(join(tmpdir(), 'omx-notify-fallback-child-before-root-'));
+    try {
+      const sessionId = 'sess-fallback-child-before-root';
+      const root = 'codex-root';
+      const child = 'codex-explore-child';
+      await writeSessionStart(wd, sessionId, { nativeSessionId: root, pid: process.pid });
+
+      const childResult = runNotifyHook({
+        cwd: wd,
+        type: 'agent-turn-complete',
+        session_id: sessionId,
+        thread_id: child,
+        turn_id: 'child-turn-1',
+        input_messages: ['[notify-fallback] synthesized from rollout task_complete'],
+        last_assistant_message: 'explore done',
+        source: 'notify-fallback-watcher',
+      });
+      assert.equal(childResult.status, 0, childResult.stderr || childResult.stdout);
+
+      const afterChild = await readSubagentTrackingState(wd);
+      assert.equal(afterChild.sessions[sessionId]?.leader_thread_id, undefined);
+      assert.equal(afterChild.sessions[sessionId]?.threads?.[child], undefined);
+      assert.equal(afterChild.sessions[child], undefined);
+
+      const rootResult = runNotifyHook({
+        cwd: wd,
+        type: 'agent-turn-complete',
+        session_id: sessionId,
+        thread_id: root,
+        turn_id: 'root-turn-1',
+        input_messages: [],
+        last_assistant_message: 'ok',
+      });
+      assert.equal(rootResult.status, 0, rootResult.stderr || rootResult.stdout);
+
+      const afterRoot = await readSubagentTrackingState(wd);
+      assert.equal(afterRoot.sessions[sessionId]?.leader_thread_id, root);
+      assert.equal(afterRoot.sessions[sessionId]?.threads?.[root]?.kind, 'leader');
+      assert.equal(afterRoot.sessions[sessionId]?.threads?.[child], undefined);
+
+      const foreignResult = runNotifyHook({
+        cwd: wd,
+        type: 'agent-turn-complete',
+        session_id: 'foreign-session',
+        thread_id: root,
+        turn_id: 'foreign-turn-1',
+        input_messages: [],
+        last_assistant_message: 'ok',
+      });
+      assert.equal(foreignResult.status, 0, foreignResult.stderr || foreignResult.stdout);
+      const afterForeign = await readSubagentTrackingState(wd);
+      assert.equal(afterForeign.sessions['foreign-session'], undefined);
     } finally {
       await rm(wd, { recursive: true, force: true });
     }

@@ -109,9 +109,30 @@ export interface TrackedSubagentSession {
   ralplan_dispatch?: RalplanDispatchTrackingState;
 }
 
+export interface UnclassifiedSubagentTurn {
+  session_id: string;
+  thread_id: string;
+  ownership: 'unknown';
+  timestamp: string;
+  turn_id?: string;
+  mode?: string;
+  role?: string;
+  lane_id?: string;
+  scope?: string;
+  agent_nickname?: string;
+  agent_path?: string;
+  completed?: boolean;
+  completion_source?: string;
+  status?: SubagentAvailabilityStatus;
+  last_handoff_summary?: string;
+  final_output_ref?: SubagentFinalOutputReference;
+}
+
 export interface SubagentTrackingState {
   schemaVersion: 1;
   sessions: Record<string, TrackedSubagentSession>;
+  /** Event-time turn evidence whose owner/role is not proven yet; resolved when metadata arrives. */
+  unclassified_turns?: UnclassifiedSubagentTurn[];
 }
 
 
@@ -336,6 +357,141 @@ function mergeSubagentFinalOutputReferences(
   return Object.keys(refs).length > 0 ? refs : undefined;
 }
 
+const MAX_UNCLASSIFIED_SUBAGENT_TURNS = 200;
+
+function normalizeUnclassifiedSubagentTurns(input: unknown): UnclassifiedSubagentTurn[] {
+  if (!Array.isArray(input)) return [];
+  const turns: UnclassifiedSubagentTurn[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const candidate = raw as Record<string, unknown>;
+    const sessionId = readOptionalTrimmedString(candidate.session_id);
+    const threadId = readOptionalTrimmedString(candidate.thread_id);
+    const timestamp = readOptionalTrimmedString(candidate.timestamp);
+    if (!sessionId || !threadId || !timestamp || candidate.ownership !== 'unknown') continue;
+    const turnId = readOptionalTrimmedString(candidate.turn_id);
+    const mode = readOptionalTrimmedString(candidate.mode);
+    const role = readOptionalTrimmedString(candidate.role);
+    const laneId = readOptionalTrimmedString(candidate.lane_id);
+    const scope = readOptionalTrimmedString(candidate.scope);
+    const agentNickname = readOptionalTrimmedString(candidate.agent_nickname);
+    const agentPath = readOptionalTrimmedString(candidate.agent_path);
+    const completionSource = readOptionalTrimmedString(candidate.completion_source);
+    const lastHandoffSummary = readOptionalTrimmedString(candidate.last_handoff_summary);
+    const finalOutputRef = normalizeSubagentFinalOutputReference(candidate.final_output_ref);
+    const status = normalizeSubagentStatus(candidate.status);
+    turns.push({
+      session_id: sessionId,
+      thread_id: threadId,
+      ownership: 'unknown',
+      timestamp,
+      ...(turnId ? { turn_id: turnId } : {}),
+      ...(mode ? { mode } : {}),
+      ...(role ? { role } : {}),
+      ...(laneId ? { lane_id: laneId } : {}),
+      ...(scope ? { scope } : {}),
+      ...(agentNickname ? { agent_nickname: agentNickname } : {}),
+      ...(agentPath ? { agent_path: agentPath } : {}),
+      ...(candidate.completed === true ? { completed: true } : {}),
+      ...(completionSource ? { completion_source: completionSource } : {}),
+      ...(status ? { status } : {}),
+      ...(lastHandoffSummary ? { last_handoff_summary: lastHandoffSummary } : {}),
+      ...(finalOutputRef ? { final_output_ref: finalOutputRef } : {}),
+    });
+  }
+  return turns.slice(-MAX_UNCLASSIFIED_SUBAGENT_TURNS);
+}
+
+function unclassifiedTurnsForThread(
+  state: SubagentTrackingState,
+  sessionId: string,
+  threadId: string,
+): UnclassifiedSubagentTurn[] {
+  return (state.unclassified_turns ?? []).filter((turn) => (
+    turn.session_id === sessionId && turn.thread_id === threadId
+  ));
+}
+
+function withoutUnclassifiedTurnsForThread(
+  state: SubagentTrackingState,
+  sessionId: string,
+  threadId: string,
+): SubagentTrackingState {
+  if (!state.unclassified_turns?.length) return state;
+  const remaining = state.unclassified_turns.filter((turn) => !(
+    turn.session_id === sessionId && turn.thread_id === threadId
+  ));
+  if (remaining.length === state.unclassified_turns.length) return state;
+  const { unclassified_turns: _removed, ...rest } = state;
+  return remaining.length > 0 ? { ...rest, unclassified_turns: remaining } : rest;
+}
+
+function recordUnclassifiedSubagentTurn(
+  state: SubagentTrackingState,
+  sessionId: string,
+  threadId: string,
+  input: RecordSubagentTurnInput,
+  timestamp: string,
+): SubagentTrackingState {
+  const turnId = input.turnId?.trim();
+  const mode = input.mode?.trim();
+  const role = input.role?.trim();
+  const laneId = input.laneId?.trim();
+  const scope = input.scope?.trim();
+  const agentNickname = input.agentNickname?.trim();
+  const agentPath = input.agentPath?.trim();
+  const completionSource = input.completionSource?.trim();
+  const lastHandoffSummary = input.lastHandoffSummary?.trim();
+  const finalOutputRef = normalizeSubagentFinalOutputReference(input.finalOutputRef);
+  const status = normalizeSubagentStatus(input.status);
+  const hasEvidence = Boolean(
+    turnId
+    || mode
+    || role
+    || laneId
+    || scope
+    || agentNickname
+    || agentPath
+    || input.completed
+    || completionSource
+    || status
+    || lastHandoffSummary
+    || finalOutputRef
+    || input.nativeStarted,
+  );
+  if (!hasEvidence) return state;
+  const entry: UnclassifiedSubagentTurn = {
+    session_id: sessionId,
+    thread_id: threadId,
+    ownership: 'unknown',
+    timestamp,
+    ...(turnId ? { turn_id: turnId } : {}),
+    ...(mode ? { mode } : {}),
+    ...(role ? { role } : {}),
+    ...(laneId ? { lane_id: laneId } : {}),
+    ...(scope ? { scope } : {}),
+    ...(agentNickname ? { agent_nickname: agentNickname } : {}),
+    ...(agentPath ? { agent_path: agentPath } : {}),
+    ...(input.completed === true ? { completed: true } : {}),
+    ...(completionSource ? { completion_source: completionSource } : {}),
+    ...(status ? { status } : {}),
+    ...(lastHandoffSummary ? { last_handoff_summary: lastHandoffSummary } : {}),
+    ...(finalOutputRef ? { final_output_ref: finalOutputRef } : {}),
+  };
+  const existing = state.unclassified_turns ?? [];
+  const dedupeKey = turnId ? (item: UnclassifiedSubagentTurn) => (
+    item.session_id === sessionId && item.thread_id === threadId && item.turn_id === turnId
+  ) : null;
+  const dedupeIndex = dedupeKey ? existing.findIndex(dedupeKey) : -1;
+  const nextTurns = dedupeIndex >= 0
+    ? existing.map((item, index) => index === dedupeIndex ? entry : item)
+    : [...existing, entry];
+  return {
+    ...state,
+    unclassified_turns: nextTurns.slice(-MAX_UNCLASSIFIED_SUBAGENT_TURNS),
+  };
+}
+
 function rankSubagentStatus(status: SubagentAvailabilityStatus): number {
   if (status === 'available') return 0;
   if (status === 'closed') return 1;
@@ -485,6 +641,7 @@ export function normalizeSubagentTrackingState(input: unknown): SubagentTracking
   if (!input || typeof input !== 'object') return base;
 
   const parsed = input as Partial<SubagentTrackingState>;
+  const unclassifiedTurns = normalizeUnclassifiedSubagentTurns((parsed as { unclassified_turns?: unknown }).unclassified_turns);
   const sessions: Record<string, TrackedSubagentSession> = {};
   for (const [sessionId, rawSession] of Object.entries(parsed.sessions ?? {})) {
     if (!rawSession || typeof rawSession !== 'object') continue;
@@ -591,6 +748,7 @@ export function normalizeSubagentTrackingState(input: unknown): SubagentTracking
   return {
     schemaVersion: SUBAGENT_TRACKING_SCHEMA_VERSION,
     sessions,
+    ...(unclassifiedTurns.length > 0 ? { unclassified_turns: unclassifiedTurns } : {}),
   };
 }
 
@@ -1236,7 +1394,22 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
   // its true root. New threads require explicit classification from a caller
   // with verified root/child context.
   const existingLeaderMatch = !existingThread && Boolean(existingLeaderThreadId) && existingLeaderThreadId === threadId;
-  if (!existingThread && !requestedKind && !existingLeaderMatch) return normalized;
+  if (!existingThread && !requestedKind && !existingLeaderMatch) {
+    return recordUnclassifiedSubagentTurn(normalized, sessionId, threadId, input, timestamp);
+  }
+  const pendingTurns = unclassifiedTurnsForThread(normalized, sessionId, threadId);
+  const latestPendingTurn = pendingTurns[pendingTurns.length - 1];
+  const latestPendingCompletedTurn = [...pendingTurns].reverse().find((turn) => turn.completed === true);
+  const earliestPendingTimestamp = pendingTurns.reduce<string | undefined>((earliest, turn) => (
+    !earliest || turn.timestamp < earliest ? turn.timestamp : earliest
+  ), undefined);
+  const latestPendingMode = [...pendingTurns].reverse().find((turn) => turn.mode)?.mode;
+  const latestPendingRole = [...pendingTurns].reverse().find((turn) => turn.role)?.role;
+  const latestPendingLaneId = [...pendingTurns].reverse().find((turn) => turn.lane_id)?.lane_id;
+  const latestPendingScope = [...pendingTurns].reverse().find((turn) => turn.scope)?.scope;
+  const latestPendingNickname = [...pendingTurns].reverse().find((turn) => turn.agent_nickname)?.agent_nickname;
+  const latestPendingAgentPath = [...pendingTurns].reverse().find((turn) => turn.agent_path)?.agent_path;
+  const latestPendingHandoff = [...pendingTurns].reverse().find((turn) => turn.last_handoff_summary)?.last_handoff_summary;
   // `leader_thread_id` is the session's top-level leader boundary.  A native
   // subagent can itself be the immediate parent of a nested native role, but
   // that must not reclassify known subagent evidence as the session leader.
@@ -1261,10 +1434,18 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
   const preservedStatus = normalizeSubagentStatus(existingThread?.status);
   const preserveCompletionEvidence = input.preserveCompletionEvidence === true;
   const clearsPriorCompletion = input.completed !== true && preserveCompletionEvidence !== true && Boolean(existingThread?.completed_at);
-  const status = requestedStatus ?? (input.completed ? 'closed' : undefined) ?? (clearsPriorCompletion || activityOnly ? undefined : preservedStatus);
-  const finalOutputRefs = kind === 'subagent'
+  const status = requestedStatus
+    ?? (input.completed ? 'closed' : undefined)
+    ?? (clearsPriorCompletion || activityOnly ? undefined : preservedStatus)
+    ?? (latestPendingCompletedTurn ? 'closed' : undefined);
+  let finalOutputRefs = kind === 'subagent'
     ? mergeSubagentFinalOutputReferences(existingThread?.final_output_refs, input.finalOutputRef)
     : undefined;
+  if (kind === 'subagent') {
+    for (const pending of pendingTurns) {
+      finalOutputRefs = mergeSubagentFinalOutputReferences(finalOutputRefs, pending.final_output_ref);
+    }
+  }
   const preservedCompletion =
     preserveCompletionEvidence && existingThread?.completed_at
       ? {
@@ -1273,10 +1454,22 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
           ...(existingThread.completion_source ? { completion_source: existingThread.completion_source } : {}),
         }
       : {};
+  const resolvedCompletion = input.completed
+    ? null
+    : Object.keys(preservedCompletion).length > 0
+      ? preservedCompletion
+      : latestPendingCompletedTurn
+        ? {
+            completed_at: latestPendingCompletedTurn.timestamp,
+            ...(latestPendingCompletedTurn.turn_id ? { last_completed_turn_id: latestPendingCompletedTurn.turn_id } : {}),
+            ...(latestPendingCompletedTurn.completion_source ? { completion_source: latestPendingCompletedTurn.completion_source } : {}),
+          }
+        : {};
   const nextThread: TrackedSubagentThread = {
     thread_id: threadId,
     kind,
-    first_seen_at: existingThread?.first_seen_at ?? timestamp,
+    first_seen_at: existingThread?.first_seen_at
+      ?? (earliestPendingTimestamp && earliestPendingTimestamp < timestamp ? earliestPendingTimestamp : timestamp),
     last_seen_at: timestamp,
     ...(input.nativeStarted
       ? { native_started_at: timestamp }
@@ -1287,21 +1480,37 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
           : {}),
     turn_count: activityOnly
       ? Math.max(1, existingThread?.turn_count ?? 1)
-      : (existingThread?.turn_count ?? 0) + 1,
+      : existingThread
+        ? existingThread.turn_count + 1
+        : Math.max(1, pendingTurns.length),
     ...(input.turnId?.trim()
       ? { last_turn_id: input.turnId.trim() }
       : existingThread?.last_turn_id
         ? { last_turn_id: existingThread.last_turn_id }
-        : {}),
+        : latestPendingTurn?.turn_id
+          ? { last_turn_id: latestPendingTurn.turn_id }
+          : {}),
     ...(input.completed
       ? {
           completed_at: timestamp,
           ...(input.turnId?.trim() ? { last_completed_turn_id: input.turnId.trim() } : {}),
           ...(input.completionSource?.trim() ? { completion_source: input.completionSource.trim() } : {}),
         }
-      : preservedCompletion),
-    ...(input.mode?.trim() ? { mode: input.mode.trim() } : existingThread?.mode ? { mode: existingThread.mode } : {}),
-    ...(input.role?.trim() ? { role: input.role.trim() } : existingThread?.role ? { role: existingThread.role } : {}),
+      : resolvedCompletion),
+    ...(input.mode?.trim()
+      ? { mode: input.mode.trim() }
+      : existingThread?.mode
+        ? { mode: existingThread.mode }
+        : latestPendingMode
+          ? { mode: latestPendingMode }
+          : {}),
+    ...(input.role?.trim()
+      ? { role: input.role.trim() }
+      : existingThread?.role
+        ? { role: existingThread.role }
+        : latestPendingRole
+          ? { role: latestPendingRole }
+          : {}),
     ...(input.provenanceKind === NATIVE_SUBAGENT_PROVENANCE
       ? { provenance_kind: NATIVE_SUBAGENT_PROVENANCE }
       : existingThread?.provenance_kind === NATIVE_SUBAGENT_PROVENANCE
@@ -1309,24 +1518,42 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
         : existingThread?.provenance_kind === DESCRIPTIVE_ADAPTED_PROVENANCE
           ? { provenance_kind: DESCRIPTIVE_ADAPTED_PROVENANCE }
           : {}),
-    ...(input.laneId?.trim() ? { lane_id: input.laneId.trim() } : existingThread?.lane_id ? { lane_id: existingThread.lane_id } : {}),
-    ...(input.scope?.trim() ? { scope: input.scope.trim() } : existingThread?.scope ? { scope: existingThread.scope } : {}),
+    ...(input.laneId?.trim()
+      ? { lane_id: input.laneId.trim() }
+      : existingThread?.lane_id
+        ? { lane_id: existingThread.lane_id }
+        : latestPendingLaneId
+          ? { lane_id: latestPendingLaneId }
+          : {}),
+    ...(input.scope?.trim()
+      ? { scope: input.scope.trim() }
+      : existingThread?.scope
+        ? { scope: existingThread.scope }
+        : latestPendingScope
+          ? { scope: latestPendingScope }
+          : {}),
     ...(input.agentNickname?.trim()
       ? { agent_nickname: input.agentNickname.trim() }
       : existingThread?.agent_nickname
         ? { agent_nickname: existingThread.agent_nickname }
-        : {}),
+        : latestPendingNickname
+          ? { agent_nickname: latestPendingNickname }
+          : {}),
     ...(input.agentPath?.trim()
       ? { agent_path: input.agentPath.trim() }
       : existingThread?.agent_path
         ? { agent_path: existingThread.agent_path }
-        : {}),
+        : latestPendingAgentPath
+          ? { agent_path: latestPendingAgentPath }
+          : {}),
     ...(status ? { status } : {}),
     ...(input.lastHandoffSummary?.trim()
       ? { last_handoff_summary: input.lastHandoffSummary.trim() }
       : existingThread?.last_handoff_summary
         ? { last_handoff_summary: existingThread.last_handoff_summary }
-        : {}),
+        : latestPendingHandoff
+          ? { last_handoff_summary: latestPendingHandoff }
+          : {}),
     ...(finalOutputRefs ? { final_output_refs: finalOutputRefs } : {}),
     ...(input.resumeRequestedAt?.trim()
       ? { resume_requested_at: input.resumeRequestedAt.trim() }
@@ -1373,7 +1600,7 @@ export function recordSubagentTurn(state: SubagentTrackingState, input: RecordSu
     threads,
     ...(existingSession.ralplan_dispatch ? { ralplan_dispatch: existingSession.ralplan_dispatch } : {}),
   };
-  return normalized;
+  return withoutUnclassifiedTurnsForThread(normalized, sessionId, threadId);
 }
 
 export async function recordSubagentTurnForSession(cwd: string, input: RecordSubagentTurnInput): Promise<SubagentTrackingState> {
@@ -1677,23 +1904,21 @@ export function recordNativeSubagentAuthorityObservation(
         }
       }
     }
-    // Only an attested direct child of the native root may promote its parent
-    // thread to the session leader boundary. A nested parent or unverified
-    // observation stays descriptive and cannot create a leader. When the
-    // parent is the sole tracked partition (no canonical session resolved yet),
-    // it is that partition's root boundary and must be recorded as its leader
-    // so child lifecycle events remain scoped to it (#2831).
+    // Only an attested direct child of the selected native root may promote
+    // its parent thread to the session leader boundary. The parent must be
+    // proven by the exact session metadata chain (parentThreadId === root);
+    // a nested or unverified parent keeps ownership unknown and cannot create
+    // a leader, even when it is the sole tracked partition (#5002).
     const verifiedRootParentId = authorityEvidence === 'valid' && !globalConflict
       && rootNativeSessionId && parentThreadId === rootNativeSessionId
       ? rootNativeSessionId
       : undefined;
-    const parentIsSessionRoot = sessionIds.length === 1 && sessionIds[0] === parentThreadId && !globalConflict;
     for (const sessionId of sessionIds) {
       if (parentThreadId && parentThreadId !== childThreadId) {
         next = recordSubagentTurn(next, {
           sessionId,
           threadId: parentThreadId,
-          ...(verifiedRootParentId || parentIsSessionRoot ? { kind: 'leader' as const } : {}),
+          ...(verifiedRootParentId ? { kind: 'leader' as const } : {}),
           timestamp,
         });
       }

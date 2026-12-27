@@ -695,6 +695,18 @@ esac
       assert.equal(afterChild.sessions[sessionId]?.leader_thread_id, undefined);
       assert.equal(afterChild.sessions[sessionId]?.threads?.[child], undefined);
       assert.equal(afterChild.sessions[child], undefined);
+      assert.equal(afterChild.unclassified_turns?.length, 1);
+      assert.equal(afterChild.unclassified_turns?.[0]?.ownership, 'unknown');
+      assert.equal(afterChild.unclassified_turns?.[0]?.thread_id, child);
+
+      const turnsLogPath = join(wd, '.omx', 'logs', `turns-${new Date().toISOString().split('T')[0]}.jsonl`);
+      const turnEntries = (await readFile(turnsLogPath, 'utf-8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      const childLog = turnEntries.find((entry) => entry.turn_id === 'child-turn-1');
+      assert.equal(childLog?.ownership, 'unknown');
+      assert.equal(childLog?.session_id, sessionId);
+      assert.equal(childLog?.completion_source, 'notify-fallback-watcher');
+      assert.equal(childLog?.completed, true);
+      assert.equal(childLog?.output_preview, 'explore done');
 
       const rootResult = runNotifyHook({
         cwd: wd,
@@ -724,6 +736,63 @@ esac
       assert.equal(foreignResult.status, 0, foreignResult.stderr || foreignResult.stdout);
       const afterForeign = await readSubagentTrackingState(wd);
       assert.equal(afterForeign.sessions['foreign-session'], undefined);
+    } finally {
+      await rm(wd, { recursive: true, force: true });
+    }
+  });
+
+  it('serializes unknown notify-fallback ownership and resolves it after metadata appears', async () => {
+    const wd = await mkdtemp(join(tmpdir(), 'omx-notify-unknown-resolution-'));
+    try {
+      const sessionId = 'sess-notify-unknown-resolution';
+      const root = 'codex-root-resolution';
+      const child = 'codex-explore-resolution';
+      await writeSessionStart(wd, sessionId, { nativeSessionId: root, pid: process.pid });
+
+      const childResult = runNotifyHook({
+        cwd: wd,
+        type: 'agent-turn-complete',
+        session_id: sessionId,
+        thread_id: child,
+        turn_id: 'child-turn-2',
+        input_messages: ['[notify-fallback] synthesized from rollout task_complete'],
+        last_assistant_message: 'late metadata output',
+        source: 'notify-fallback-watcher',
+      });
+      assert.equal(childResult.status, 0, childResult.stderr || childResult.stdout);
+
+      const pending = await readSubagentTrackingState(wd);
+      assert.equal(pending.sessions[sessionId], undefined);
+      assert.equal(pending.unclassified_turns?.length, 1);
+      assert.equal(pending.unclassified_turns?.[0]?.ownership, 'unknown');
+      assert.equal(pending.unclassified_turns?.[0]?.turn_id, 'child-turn-2');
+      assert.equal(pending.unclassified_turns?.[0]?.completion_source, 'notify-fallback-watcher');
+
+      const turnsLogPath = join(wd, '.omx', 'logs', `turns-${new Date().toISOString().split('T')[0]}.jsonl`);
+      const entries = (await readFile(turnsLogPath, 'utf-8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      const logged = entries.find((entry) => entry.turn_id === 'child-turn-2');
+      assert.equal(logged?.ownership, 'unknown');
+      assert.equal(logged?.output_preview, 'late metadata output');
+
+      recordNativeSubagentAuthorityObservation(wd, {
+        sessionIds: [sessionId],
+        childThreadId: child,
+        parentThreadId: root,
+        rootNativeSessionId: root,
+        authorityEvidence: 'valid',
+        timestamp: '2026-12-27T00:02:00.000Z',
+      });
+      const resolved = await readSubagentTrackingState(wd);
+      assert.equal(resolved.unclassified_turns, undefined);
+      const session = resolved.sessions[sessionId];
+      assert.equal(session?.leader_thread_id, root);
+      assert.equal(session?.threads[root]?.kind, 'leader');
+      const resolvedChild = session?.threads[child];
+      assert.equal(resolvedChild?.kind, 'subagent');
+      assert.equal(resolvedChild?.last_completed_turn_id, 'child-turn-2');
+      assert.equal(resolvedChild?.completion_source, 'notify-fallback-watcher');
+      assert.equal(resolvedChild?.status, 'closed');
+      assert.ok(resolvedChild?.completed_at);
     } finally {
       await rm(wd, { recursive: true, force: true });
     }

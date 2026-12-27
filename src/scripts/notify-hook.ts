@@ -38,6 +38,7 @@ import {
 } from '../hooks/prompt-session-provenance.js';
 import { readTeamModeConfig } from '../config/team-mode.js';
 import { omxLogsDir, omxRoot } from '../utils/paths.js';
+import type { SubagentFinalOutputReference } from '../subagents/tracker.js';
 
 import { safeString, asNumber } from './notify-hook/utils.js';
 import {
@@ -749,6 +750,10 @@ async function main() {
     }
   }
 
+  let turnOwnership: 'leader' | 'subagent' | 'unknown' = 'unknown';
+  let turnCompletionSource: string | undefined;
+  let turnFinalOutputRef: SubagentFinalOutputReference | undefined;
+
   // 0.5. Track leader + native subagent thread activity (lead session only)
   if (!isTeamWorker && canWriteLeaderScopedState) {
     try {
@@ -767,35 +772,40 @@ async function main() {
           ? (await readSubagentTrackingState(cwd).catch(() => null))
             ?.sessions?.[effectiveSessionId]?.threads?.[threadId]
           : undefined;
+        if (existingThread?.kind === 'leader' || existingThread?.kind === 'subagent') {
+          turnOwnership = existingThread.kind;
+        }
         const preserveTerminalNativeChild = existingThread?.kind === 'subagent'
           && existingThread.completed_at !== undefined
           && existingThread.completion_source === 'native_stop_event';
-        const fallbackTrackedThread = isNotifyFallbackTaskComplete
-          ? (await readSubagentTrackingState(cwd).catch(() => null))
-            ?.sessions?.[effectiveSessionId]?.threads?.[threadId]
-          : undefined;
         if (!preserveTerminalNativeChild) {
-          const resolvedOutputRef = isNotifyFallbackTaskComplete && fallbackTrackedThread?.kind === 'subagent'
+          const resolvedOutputRef = isNotifyFallbackTaskComplete && turnId
             ? await resolveSubagentFinalOutputReference({
                 threadId,
                 ...(turnId ? { turnId } : {}),
               }).catch(() => null)
             : null;
-          await recordSubagentTurnForSession(cwd, {
+          if (resolvedOutputRef?.ok) turnFinalOutputRef = resolvedOutputRef.reference;
+          if (isNotifyFallbackTaskComplete) turnCompletionSource = 'notify-fallback-watcher';
+          const trackingState = await recordSubagentTurnForSession(cwd, {
             sessionId: effectiveSessionId,
             threadId,
             ...(isVerifiedLeaderThread ? { kind: 'leader' as const, leaderThreadId: threadId } : {}),
             ...(turnId ? { turnId } : {}),
             timestamp: new Date().toISOString(),
             mode: safeString(payload.mode || ''),
+            ...(turnFinalOutputRef ? { finalOutputRef: turnFinalOutputRef } : {}),
             ...(isNotifyFallbackTaskComplete
               ? {
                   completed: true,
                   completionSource: 'notify-fallback-watcher',
-                  ...(resolvedOutputRef?.ok ? { finalOutputRef: resolvedOutputRef.reference } : {}),
                 }
               : {}),
           });
+          const trackedThread = trackingState.sessions[effectiveSessionId]?.threads[threadId];
+          turnOwnership = trackedThread?.kind === 'leader' || trackedThread?.kind === 'subagent'
+            ? trackedThread.kind
+            : 'unknown';
         }
       }
     } catch {
@@ -810,11 +820,16 @@ async function main() {
       ? normalizedInputMessages[normalizedInputMessages.length - 1]
       : '',
   ).slice(0, 200);
+  const logSessionId = safeString(getEffectiveSessionId());
   const logEntry = {
     timestamp: new Date().toISOString(),
     type: payload.type || 'agent-turn-complete',
+    ...(logSessionId ? { session_id: logSessionId } : {}),
     thread_id: payload['thread-id'] || payload.thread_id,
     turn_id: payload['turn-id'] || payload.turn_id,
+    ownership: turnOwnership,
+    ...(turnCompletionSource ? { completion_source: turnCompletionSource, completed: true } : {}),
+    ...(turnFinalOutputRef ? { final_output_ref: turnFinalOutputRef } : {}),
     input_preview: latestInputPreview,
     input_message_count: normalizedInputMessages.length,
     output_preview: (payload['last-assistant-message'] || payload.last_assistant_message || '')

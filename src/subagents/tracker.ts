@@ -1701,7 +1701,7 @@ export function recordNativeSubagentAuthorityObservation(
         sessionId,
         threadId: childThreadId,
         kind: 'subagent',
-        ...(verifiedRootParentId ? { leaderThreadId: verifiedRootParentId } : {}),
+        ...(verifiedRootParentId && childThreadId !== verifiedRootParentId ? { leaderThreadId: verifiedRootParentId } : {}),
         mode: observation.mode,
         agentNickname: observation.agentNickname,
         agentPath: observation.agentPath,

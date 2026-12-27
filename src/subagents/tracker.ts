@@ -1679,17 +1679,21 @@ export function recordNativeSubagentAuthorityObservation(
     }
     // Only an attested direct child of the native root may promote its parent
     // thread to the session leader boundary. A nested parent or unverified
-    // observation stays descriptive and cannot create a leader.
+    // observation stays descriptive and cannot create a leader. When the
+    // parent is the sole tracked partition (no canonical session resolved yet),
+    // it is that partition's root boundary and must be recorded as its leader
+    // so child lifecycle events remain scoped to it (#2831).
     const verifiedRootParentId = authorityEvidence === 'valid' && !globalConflict
       && rootNativeSessionId && parentThreadId === rootNativeSessionId
       ? rootNativeSessionId
       : undefined;
+    const parentIsSessionRoot = sessionIds.length === 1 && sessionIds[0] === parentThreadId && !globalConflict;
     for (const sessionId of sessionIds) {
       if (parentThreadId && parentThreadId !== childThreadId) {
         next = recordSubagentTurn(next, {
           sessionId,
           threadId: parentThreadId,
-          ...(verifiedRootParentId ? { kind: 'leader' as const } : {}),
+          ...(verifiedRootParentId || parentIsSessionRoot ? { kind: 'leader' as const } : {}),
           timestamp,
         });
       }

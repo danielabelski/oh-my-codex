@@ -65,6 +65,25 @@ describe('#5002 leader/child correlation', () => {
     assert.equal(session?.threads['reviewer-child']?.completion_source, 'notify-fallback-watcher');
   });
 
+  it('registers the parent as partition leader when no canonical session is resolved yet', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'omx-5002-parent-only-partition-'));
+    try {
+      recordNativeSubagentAuthorityObservation(cwd, {
+        sessionIds: ['leader-thread'],
+        childThreadId: 'child-thread',
+        parentThreadId: 'leader-thread',
+        authorityEvidence: 'absent',
+      });
+      const state = await readSubagentTrackingState(cwd);
+      const session = state.sessions['leader-thread'];
+      assert.equal(session?.leader_thread_id, 'leader-thread');
+      assert.equal(session?.threads['leader-thread']?.kind, 'leader');
+      assert.equal(session?.threads['child-thread']?.kind, 'subagent');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('does not promote an unverified or nested parent observation to leader', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'omx-5002-nested-parent-'));
     try {
